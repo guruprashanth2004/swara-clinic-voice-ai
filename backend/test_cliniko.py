@@ -19,3 +19,12 @@ response = requests.get(
 
 print("Status code:", response.status_code)
 print("Response:", response.json())
+
+print("\n--- Practitioners ---")
+prac_response = requests.get(
+    f"{BASE_URL}/practitioners",
+    auth=(API_KEY, ""),
+    headers=headers,
+)
+for p in prac_response.json().get("practitioners", []):
+    print(f"  {p['first_name']} {p['last_name']} — id: {p['id']}")
