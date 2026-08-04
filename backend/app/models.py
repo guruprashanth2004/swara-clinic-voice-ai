@@ -30,6 +30,13 @@ class Practitioner(Base):
 
     branch = relationship("Branch", back_populates="practitioners")
 
+class PractitionerSchedule(Base):
+    __tablename__ = "practitioner_schedules"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    practitioner_id = Column(UUID(as_uuid=True), ForeignKey("practitioners.id"), nullable=False)
+    day_of_week = Column(Integer, nullable=False)   # 0 = Monday ... 6 = Sunday
+    start_time = Column(String, nullable=False)     # "10:00" (24hr, stored as string for simplicity)
+    end_time = Column(String, nullable=False)        # "13:00"
 
 class AppointmentType(Base):
     __tablename__ = "appointment_types"

@@ -59,4 +59,42 @@ print(f"  Branches: {db.query(Branch).count()}")
 print(f"  Practitioners: {db.query(Practitioner).count()}")
 print(f"  Appointment types: {db.query(AppointmentType).count()}")
 
+# ---------- 4. Practitioner weekly schedules ----------
+# day_of_week: 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
+from app.models import PractitionerSchedule
+
+schedules = [
+    # Dr. Jayashree — HSR resident, works most days, split shift
+    (jayashree.id, 0, "10:00", "13:00"), (jayashree.id, 0, "16:00", "20:00"),
+    (jayashree.id, 1, "10:00", "13:00"), (jayashree.id, 1, "16:00", "20:00"),
+    (jayashree.id, 2, "10:00", "13:00"), (jayashree.id, 2, "16:00", "20:00"),
+    (jayashree.id, 3, "10:00", "13:00"), (jayashree.id, 3, "16:00", "20:00"),
+    (jayashree.id, 4, "10:00", "13:00"), (jayashree.id, 4, "16:00", "20:00"),
+    (jayashree.id, 5, "10:00", "14:00"),
+
+    # Dr. Ekta — HSR resident, full days
+    (ekta.id, 0, "10:00", "20:00"), (ekta.id, 1, "10:00", "20:00"),
+    (ekta.id, 2, "10:00", "20:00"), (ekta.id, 3, "10:00", "20:00"),
+    (ekta.id, 4, "10:00", "20:00"), (ekta.id, 5, "10:00", "18:00"),
+
+    # Dr. Puja — BTM resident, full days
+    (puja.id, 0, "10:00", "20:00"), (puja.id, 1, "10:00", "20:00"),
+    (puja.id, 2, "10:00", "20:00"), (puja.id, 3, "10:00", "20:00"),
+    (puja.id, 4, "10:00", "20:00"), (puja.id, 5, "10:00", "18:00"),
+
+    # Dr. Anand M (Orthodontist) — Tue/Thu at HSR, Mon/Wed/Fri at BTM
+    (anand_hsr.id, 1, "11:00", "17:00"), (anand_hsr.id, 3, "11:00", "17:00"),
+    (anand_btm.id, 0, "11:00", "17:00"), (anand_btm.id, 2, "11:00", "17:00"), (anand_btm.id, 4, "11:00", "17:00"),
+
+    # Dr. Parixeet Patel (Pedodontist) — Mon/Wed/Fri at HSR, Tue/Thu at BTM
+    (parixeet_hsr.id, 0, "10:00", "14:00"), (parixeet_hsr.id, 2, "10:00", "14:00"), (parixeet_hsr.id, 4, "10:00", "14:00"),
+    (parixeet_btm.id, 1, "10:00", "14:00"), (parixeet_btm.id, 3, "10:00", "14:00"),
+]
+
+for practitioner_id, dow, start, end in schedules:
+    db.add(PractitionerSchedule(id=uuid.uuid4(), practitioner_id=practitioner_id, day_of_week=dow, start_time=start, end_time=end))
+
+db.commit()
+print(f"  Schedules: {db.query(PractitionerSchedule).count()}")
+
 db.close()
