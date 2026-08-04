@@ -44,3 +44,19 @@ class BookAppointmentResponse(BaseModel):
     status: str          # "confirmed" | "already_booked" | "conflict"
     appointment_id: Optional[UUID] = None
     message: str
+
+class RescheduleAppointmentRequest(BaseModel):
+    appointment_id: UUID
+    new_start_time: datetime
+    idempotency_key: str
+
+
+class CancelAppointmentRequest(BaseModel):
+    appointment_id: UUID
+    idempotency_key: str
+
+
+class AppointmentActionResponse(BaseModel):
+    status: str        # "confirmed" | "already_done" | "conflict" | "not_found"
+    appointment_id: Optional[UUID] = None
+    message: str

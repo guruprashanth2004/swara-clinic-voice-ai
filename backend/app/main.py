@@ -13,6 +13,8 @@ from app.models import Patient, Appointment
 from app.schemas import BookAppointmentRequest, BookAppointmentResponse
 import uuid
 
+from app.schemas import RescheduleAppointmentRequest, CancelAppointmentRequest, AppointmentActionResponse
+
 app = FastAPI(title="Swara Clinic Voice AI Backend")
 
 
@@ -135,3 +137,66 @@ def book_appointment(req: BookAppointmentRequest, db: Session = Depends(get_db))
         appointment_id=new_appt.id,
         message="Appointment confirmed.",
     )
+
+
+
+
+
+@app.post("/tools/reschedule_appointment", response_model=AppointmentActionResponse)
+def reschedule_appointment(req: RescheduleAppointmentRequest, db: Session = Depends(get_db)):
+    # Idempotency check
+    replay = db.query(Appointment).filter(
+        Appointment.idempotency_key == req.idempotency_key
+    ).first()
+    if replay:
+        return AppointmentActionResponse(
+            status="already_done",
+            appointment_id=replay.id,
+            message="This reschedule was already processed.",
+        )
+
+    appt = db.query(Appointment).filter(Appointment.id == req.appointment_id).first()
+    if not appt or appt.status != "confirmed":
+        return AppointmentActionResponse(status="not_found", message="Appointment not found or not active.")
+
+    appt_type = db.query(AppointmentType).filter(AppointmentType.id == appt.appointment_type_id).first()
+    new_end = req.new_start_time + timedelta(minutes=appt_type.duration_minutes)
+
+    appt.time_range = f"[{req.new_start_time.isoformat()},{new_end.isoformat()})"
+    appt.idempotency_key = req.idempotency_key  # move the key onto this action
+    appt.pms_sync_status = "pending"  # needs re-sync to Cliniko with new time
+
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        if "no_double_booking" in str(e.orig):
+            return AppointmentActionResponse(status="conflict", message="New time is not available. Choose another.")
+        raise HTTPException(status_code=500, detail="Reschedule failed unexpectedly.")
+
+    db.refresh(appt)
+    return AppointmentActionResponse(status="confirmed", appointment_id=appt.id, message="Appointment rescheduled.")
+
+
+@app.post("/tools/cancel_appointment", response_model=AppointmentActionResponse)
+def cancel_appointment(req: CancelAppointmentRequest, db: Session = Depends(get_db)):
+    existing_cancel = db.query(Appointment).filter(
+        Appointment.idempotency_key == req.idempotency_key
+    ).first()
+    if existing_cancel and existing_cancel.status == "cancelled":
+        return AppointmentActionResponse(
+            status="already_done",
+            appointment_id=existing_cancel.id,
+            message="This cancellation was already processed.",
+        )
+
+    appt = db.query(Appointment).filter(Appointment.id == req.appointment_id).first()
+    if not appt or appt.status != "confirmed":
+        return AppointmentActionResponse(status="not_found", message="Appointment not found or already inactive.")
+
+    appt.status = "cancelled"
+    appt.idempotency_key = req.idempotency_key
+    db.commit()
+    db.refresh(appt)
+
+    return AppointmentActionResponse(status="confirmed", appointment_id=appt.id, message="Appointment cancelled.")
