@@ -7,6 +7,12 @@ from app.models import Branch, AppointmentType
 from app.availability import get_available_slots
 from app.schemas import FindSlotsRequest, FindSlotsResponse, SlotResult
 
+from sqlalchemy.exc import IntegrityError
+from datetime import timedelta
+from app.models import Patient, Appointment
+from app.schemas import BookAppointmentRequest, BookAppointmentResponse
+import uuid
+
 app = FastAPI(title="Swara Clinic Voice AI Backend")
 
 
@@ -65,3 +71,67 @@ def find_slots(req: FindSlotsRequest, db: Session = Depends(get_db)):
         ))
 
     return FindSlotsResponse(slots=results, count=len(results))
+
+
+@app.post("/tools/book_appointment", response_model=BookAppointmentResponse)
+def book_appointment(req: BookAppointmentRequest, db: Session = Depends(get_db)):
+    # 1. Idempotency check FIRST — if this exact key was already used, return the existing result
+    existing = db.query(Appointment).filter(
+        Appointment.idempotency_key == req.idempotency_key
+    ).first()
+    if existing:
+        return BookAppointmentResponse(
+            status="already_booked",
+            appointment_id=existing.id,
+            message="This booking was already confirmed (idempotent replay).",
+        )
+
+    # 2. Resolve appointment type -> duration
+    appt_type = db.query(AppointmentType).filter(
+        AppointmentType.name.ilike(req.appointment_type)
+    ).first()
+    if not appt_type:
+        raise HTTPException(status_code=400, detail=f"Unknown appointment type: {req.appointment_type}")
+
+    end_time = req.start_time + timedelta(minutes=appt_type.duration_minutes)
+
+    # 3. Find or create the patient by phone number
+    patient = db.query(Patient).filter(Patient.phone_number == req.patient_phone).first()
+    if not patient:
+        patient = Patient(id=uuid.uuid4(), phone_number=req.patient_phone, name=req.patient_name)
+        db.add(patient)
+        db.flush()  # get patient.id without committing yet
+    elif req.patient_name and not patient.name:
+        patient.name = req.patient_name
+
+    # 4. Attempt the insert. The DB's EXCLUDE constraint is the real safety net here.
+    new_appt = Appointment(
+        id=uuid.uuid4(),
+        patient_id=patient.id,
+        practitioner_id=req.practitioner_id,
+        branch_id=req.branch_id,
+        appointment_type_id=appt_type.id,
+        time_range=f"[{req.start_time.isoformat()},{end_time.isoformat()})",
+        status="confirmed",
+        idempotency_key=req.idempotency_key,
+        pms_sync_status="pending",
+    )
+    db.add(new_appt)
+
+    try:
+        db.commit()
+    except IntegrityError as e:
+        db.rollback()
+        if "no_double_booking" in str(e.orig):
+            return BookAppointmentResponse(
+                status="conflict",
+                message="That slot was just taken. Please choose another time.",
+            )
+        raise HTTPException(status_code=500, detail="Booking failed unexpectedly.")
+
+    db.refresh(new_appt)
+    return BookAppointmentResponse(
+        status="confirmed",
+        appointment_id=new_appt.id,
+        message="Appointment confirmed.",
+    )

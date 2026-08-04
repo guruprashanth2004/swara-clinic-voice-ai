@@ -29,3 +29,18 @@ class SlotResult(BaseModel):
 class FindSlotsResponse(BaseModel):
     slots: List[SlotResult]
     count: int
+
+class BookAppointmentRequest(BaseModel):
+    patient_phone: str
+    patient_name: Optional[str] = None
+    practitioner_id: UUID
+    branch_id: UUID
+    appointment_type: str
+    start_time: datetime
+    idempotency_key: str
+
+
+class BookAppointmentResponse(BaseModel):
+    status: str          # "confirmed" | "already_booked" | "conflict"
+    appointment_id: Optional[UUID] = None
+    message: str
