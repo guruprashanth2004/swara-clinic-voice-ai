@@ -15,6 +15,9 @@ import uuid
 
 from app.schemas import RescheduleAppointmentRequest, CancelAppointmentRequest, AppointmentActionResponse
 
+from app.cliniko_sync import find_or_create_cliniko_patient, create_cliniko_appointment
+from app.models import Branch, Practitioner
+
 app = FastAPI(title="Swara Clinic Voice AI Backend")
 
 
@@ -132,6 +135,37 @@ def book_appointment(req: BookAppointmentRequest, db: Session = Depends(get_db))
         raise HTTPException(status_code=500, detail="Booking failed unexpectedly.")
 
     db.refresh(new_appt)
+    # Attempt Cliniko sync — best effort, never blocks the booking itself
+    try:
+        prac = db.query(Practitioner).filter(Practitioner.id == req.practitioner_id).first()
+        branch = db.query(Branch).filter(Branch.id == req.branch_id).first()
+
+        if prac.cliniko_practitioner_id and branch.cliniko_business_id and appt_type.cliniko_appointment_type_id:
+            cliniko_patient_id = find_or_create_cliniko_patient(patient)
+            if cliniko_patient_id:
+                cliniko_appt_id = create_cliniko_appointment(
+                    cliniko_patient_id=cliniko_patient_id,
+                    cliniko_practitioner_id=prac.cliniko_practitioner_id,
+                    cliniko_business_id=branch.cliniko_business_id,
+                    cliniko_appointment_type_id=appt_type.cliniko_appointment_type_id,
+                    starts_at=req.start_time,
+                    ends_at=end_time,
+                )
+                if cliniko_appt_id:
+                    new_appt.pms_sync_status = "synced"
+                    new_appt.cliniko_appointment_id = cliniko_appt_id
+                else:
+                    new_appt.pms_sync_status = "failed"
+            else:
+                new_appt.pms_sync_status = "failed"
+        else:
+            new_appt.pms_sync_status = "failed"  # missing Cliniko mappings for this doctor/branch
+
+        db.commit()
+    except Exception as e:
+        print(f"[book_appointment] Cliniko sync error (non-blocking): {e}")
+        new_appt.pms_sync_status = "failed"
+        db.commit()
     return BookAppointmentResponse(
         status="confirmed",
         appointment_id=new_appt.id,
