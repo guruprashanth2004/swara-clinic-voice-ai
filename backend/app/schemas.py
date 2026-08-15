@@ -60,3 +60,22 @@ class AppointmentActionResponse(BaseModel):
     status: str        # "confirmed" | "already_done" | "conflict" | "not_found"
     appointment_id: Optional[UUID] = None
     message: str
+
+class IdentifyPatientRequest(BaseModel):
+    phone_number: str
+
+
+class UpcomingAppointmentInfo(BaseModel):
+    appointment_id: UUID
+    practitioner_name: str
+    branch_name: str
+    start_time: datetime
+    status: str
+
+
+class IdentifyPatientResponse(BaseModel):
+    is_returning_patient: bool
+    patient_name: Optional[str] = None
+    upcoming_appointments: List[UpcomingAppointmentInfo] = []
+    open_call_session: Optional[str] = None   # e.g. "dropped" if there's a recent incomplete call
+    session_context: Optional[str] = None      # human-readable summary for the agent to use

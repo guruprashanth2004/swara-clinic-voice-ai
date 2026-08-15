@@ -18,6 +18,10 @@ from app.schemas import RescheduleAppointmentRequest, CancelAppointmentRequest, 
 from app.cliniko_sync import find_or_create_cliniko_patient, create_cliniko_appointment
 from app.models import Branch, Practitioner
 
+from app.models import CallSession
+from app.schemas import IdentifyPatientRequest, IdentifyPatientResponse, UpcomingAppointmentInfo
+from datetime import datetime as dt, timedelta as td
+
 app = FastAPI(title="Swara Clinic Voice AI Backend")
 
 
@@ -234,3 +238,51 @@ def cancel_appointment(req: CancelAppointmentRequest, db: Session = Depends(get_
     db.refresh(appt)
 
     return AppointmentActionResponse(status="confirmed", appointment_id=appt.id, message="Appointment cancelled.")
+
+@app.post("/tools/identify_patient", response_model=IdentifyPatientResponse)
+def identify_patient(req: IdentifyPatientRequest, db: Session = Depends(get_db)):
+    patient = db.query(Patient).filter(Patient.phone_number == req.patient_number if hasattr(req, "patient_phone") else Patient.phone_number == req.phone_number).first()
+
+    if not patient:
+        return IdentifyPatientResponse(is_returning_patient=False)
+
+    # Fetch upcoming confirmed appointments
+    upcoming = db.query(Appointment).filter(
+        Appointment.patient_id == patient.id,
+        Appointment.status == "confirmed",
+    ).all()
+
+    upcoming_list = []
+    for appt in upcoming:
+        prac = db.query(Practitioner).filter(Practitioner.id == appt.practitioner_id).first()
+        branch = db.query(Branch).filter(Branch.id == appt.branch_id).first()
+        # time_range is a Postgres range type; extract the lower bound as start_time
+        upcoming_list.append(UpcomingAppointmentInfo(
+            appointment_id=appt.id,
+            practitioner_name=prac.name if prac else "Unknown",
+            branch_name=branch.name if branch else "Unknown",
+            start_time=appt.time_range.lower,
+            status=appt.status,
+        ))
+
+    # Check for a recent dropped/active call session (last 30 minutes)
+    recent_cutoff = dt.utcnow() - td(minutes=30)
+    session = db.query(CallSession).filter(
+        CallSession.caller_phone == req.phone_number,
+        CallSession.status.in_(["active", "dropped"]),
+        CallSession.updated_at >= recent_cutoff,
+    ).order_by(CallSession.updated_at.desc()).first()
+
+    session_context = None
+    open_call_session = None
+    if session:
+        open_call_session = session.status
+        session_context = session.state_snapshot
+
+    return IdentifyPatientResponse(
+        is_returning_patient=True,
+        patient_name=patient.name,
+        upcoming_appointments=upcoming_list,
+        open_call_session=open_call_session,
+        session_context=session_context,
+    )
